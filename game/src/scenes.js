@@ -1,52 +1,17 @@
-// The six places of Twin Harbors, in playing order. Difficulty rises with
-// the list: later scenes carry more differences, and subtler ones.
+// Scene and mode registry: order is the difficulty ramp, subtlety rises.
+import { clockshop } from './scene-clockshop.js';
+import { greenhouse } from './scene-greenhouse.js';
+import { tramstop } from './scene-tramstop.js';
+import { bakery } from './scene-bakery.js';
+import { observatory } from './scene-observatory.js';
+import { library } from './scene-library.js';
 
-import { harborScene } from './scene-harbor.js';
-import { marketScene } from './scene-market.js';
-import { gardenScene } from './scene-garden.js';
-import { workshopScene } from './scene-workshop.js';
-import { stationScene } from './scene-station.js';
-import { reefScene } from './scene-reef.js';
+export const SCENES = [clockshop, greenhouse, tramstop, bakery, observatory, library];
+export const TOTAL_DIFFS = SCENES.reduce((n, s) => n + s.diffs.length, 0);
 
-export const SCENES = [
-  harborScene,
-  marketScene,
-  gardenScene,
-  workshopScene,
-  stationScene,
-  reefScene,
-];
-
-export const MODES = [
-  {
-    id: 'classic',
-    name: 'Classic',
-    blurb: 'A relaxed clock. Wrong taps cost 5 seconds.',
-    timeFor: (scene) => 120 + scene.differences.length * 15,
-    bonusPerFind: 0,
-    wrongPenaltySeconds: 5,
-    hints: 3,
-  },
-  {
-    id: 'blitz',
-    name: 'Blitz',
-    blurb: '40 seconds. Every find adds 4 more.',
-    timeFor: () => 40,
-    bonusPerFind: 4,
-    wrongPenaltySeconds: 3,
-    hints: 2,
-  },
-  {
-    id: 'zen',
-    name: 'Zen',
-    blurb: 'No clock at all. Just the two pictures.',
-    timeFor: () => Infinity,
-    bonusPerFind: 0,
-    wrongPenaltySeconds: 0,
-    hints: 5,
-  },
-];
-
-export function modeById(id) {
-  return MODES.find((mode) => mode.id === id) ?? MODES[0];
-}
+export const MODES = {
+  classic: { id: 'classic', name: 'Classic', blurb: 'A calm clock per scene. Misses cost 5 seconds.', startTime: (i) => 190 - i * 12, missPenalty: 5, findBonus: 0 },
+  blitz: { id: 'blitz', name: 'Blitz', blurb: '45 seconds. Every find buys 4 more. Misses cost 3.', startTime: () => 45, missPenalty: 3, findBonus: 4 },
+  zen: { id: 'zen', name: 'Zen', blurb: 'No clock. Just the two pictures.', startTime: () => Infinity, missPenalty: 0, findBonus: 0 },
+};
+export const MODE_ORDER = ['classic', 'blitz', 'zen'];

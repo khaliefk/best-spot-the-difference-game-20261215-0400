@@ -1,643 +1,289 @@
-// Twin Harbors: a spot-the-difference game across six hand-painted places.
-// This module owns the game state and the frame loop. Scenes paint into
-// offscreen panels (the same painting twice, once with the difference
-// flags on), markers and effects are drawn over the blitted panels, and
-// the HUD, menu and overlays come from hud.js.
-
-import { PANEL, circle, ellipse, fillRounded, ring, roundedRect, strokeLine } from './paint-kit.js';
-import { SCENES, modeById } from './scenes.js';
-import { SoundBank } from './audio.js';
-import { attachInput, pointInRect } from './input.js';
-import {
-  PANELS, VIEW, drawFooter, drawHud, drawMenu, drawOverlay,
-  footerButtons, menuModeCards, menuSceneCards, overlayButtons, paintBackdrop,
-} from './hud.js';
+// The Second Look: game state, frame loop, scoring, timer, hint economy.
+// Scenes paint themselves into offscreen panels once; each frame blits the
+// twins and draws slim markers, the loupe and the HUD over them.
+import { PANEL_H, PANEL_W, rr, rrStroke } from './paint-kit.js';
+import { MODES, SCENES } from './scenes.js';
+import { drawFoundMarker, drawHintPulse, drawKeyboardRing, drawLoupe, drawMissedMarker, drawWrongX, spawnSparks, stepSparks } from './effects.js';
+import { PANEL_LEFT, PANEL_RIGHT, VIEW_H, VIEW_W, drawFooter, drawHeader, drawMenu, drawOverlay, headerButtons, menuButtons, overlayButtons } from './hud.js';
+import { attachInput, hitButton } from './input.js';
+import { isMuted, setMuted, sndClick, sndFind, sndHint, sndLose, sndMiss, sndTick, sndWin } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const sound = new SoundBank();
+const statusEl = document.getElementById('status');
 
-const leftPanelCanvas = document.createElement('canvas');
-const rightPanelCanvas = document.createElement('canvas');
-leftPanelCanvas.width = leftPanelCanvas.height = PANEL;
-rightPanelCanvas.width = rightPanelCanvas.height = PANEL;
-const leftCtx = leftPanelCanvas.getContext('2d');
-const rightCtx = rightPanelCanvas.getContext('2d');
-
-// Menu thumbnails: each scene painted once, cropped to a wide band.
-const thumbnailCache = new Map();
-function paintThumbnail(targetCtx, scene, x, y, w, h) {
-  if (!thumbnailCache.has(scene.id)) {
-    const thumb = document.createElement('canvas');
-    thumb.width = thumb.height = PANEL;
-    scene.paint(thumb.getContext('2d'), new Set(), 2.4);
-    thumbnailCache.set(scene.id, thumb);
-  }
-  const source = thumbnailCache.get(scene.id);
-  const cropH = PANEL * (h / w);
-  // Each scene's most recognizable band, as a fraction of the spare height.
-  const cropBias = {
-    'lantern-harbor': 0.42, 'ember-lane-market': 0.4, 'rooftop-garden': 0.16,
-    'robot-repair-shop': 0.38, 'snowfall-station': 0.46, 'sunken-post-office': 0.42,
-  }[scene.id] ?? 0.5;
-  targetCtx.drawImage(source, 0, (PANEL - cropH) * cropBias, PANEL, cropH, x, y, w, h);
+function paintPanel(scene, altered) {
+  const off = document.createElement('canvas');
+  off.width = PANEL_W; off.height = PANEL_H;
+  scene.paint(off.getContext('2d'), () => altered);
+  return off;
 }
+const PANELS = SCENES.map((s) => ({ left: paintPanel(s, false), right: paintPanel(s, true) }));
 
 function loadStars() {
-  try {
-    return JSON.parse(localStorage.getItem('twin-harbors-stars') || '{}');
-  } catch {
-    return {};
-  }
+  try { return JSON.parse(localStorage.getItem('second-look-stars') || '{}'); } catch { return {}; }
 }
-
-const state = {
-  screen: 'menu', // menu | playing
-  overlay: null, // null | complete | gameover
-  overlayAt: 0,
-  selectedModeId: 'classic',
-  sceneIndex: 0,
-  scene: SCENES[0],
-  mode: modeById('classic'),
-  found: new Set(),
-  foundAt: new Map(),
-  hintsLeft: 3,
-  hintsUsed: 0,
-  hintCooldownLeft: 0,
-  hintDiffId: null,
-  hintAt: -10,
-  timeLeft: 0,
-  timeBudget: 1,
-  elapsed: 0,
-  score: 0,
-  streak: 0,
-  bestStreak: 0,
-  mistakes: 0,
-  message: '',
-  messageColor: '#f4f1e6',
-  muted: false,
-  starsByScene: loadStars(),
-  earnedStars: 0,
-  now: 0,
-  pointer: null,
-  hoverId: null,
-  cursor: { x: 300, y: 300, visible: false },
-  wrongMarks: [],
-  particles: [],
-  shakeUntil: -1,
-  lastTickSecond: -1,
-  frozenTime: null, // screenshot presets pin the animation clock
+const st = {
+  screen: 'menu', mode: 'classic', sceneIdx: 0,
+  found: new Set(), foundAt: {}, score: 0, streak: 0, bestStreak: 0,
+  misses: 0, hintsUsed: 0, hintCooldown: 0, hintTarget: null, hintAge: 0,
+  timeLeft: 0, elapsed: 0, t: 0, message: '', messageKind: '',
+  mouse: null, ring: { x: 300, y: 260 }, ringVisible: false,
+  loupeOn: true, shake: 0, wrongMark: null, sparks: [],
+  earnedStars: 0, stars: loadStars(), lastTickSecond: -1,
 };
+function announce(text) { if (statusEl) statusEl.textContent = text; }
+function scene() { return SCENES[st.sceneIdx]; }
 
-function setMessage(message, color = '#f4f1e6') {
-  state.message = message;
-  state.messageColor = color;
+export function startScene(idx, mode = st.mode) {
+  st.sceneIdx = ((idx % SCENES.length) + SCENES.length) % SCENES.length;
+  st.mode = mode;
+  st.screen = 'play';
+  st.found = new Set(); st.foundAt = {};
+  st.score = 0; st.streak = 0; st.bestStreak = 0; st.misses = 0;
+  st.hintsUsed = 0; st.hintCooldown = 0; st.hintTarget = null;
+  st.timeLeft = MODES[mode].startTime(st.sceneIdx);
+  st.elapsed = 0; st.message = ''; st.messageKind = '';
+  st.wrongMark = null; st.sparks = []; st.shake = 0; st.lastTickSecond = -1;
+  announce(`${scene().title}. ${scene().diffs.length} differences to find.`);
 }
-
-function startScene(sceneIndex, modeId) {
-  state.sceneIndex = sceneIndex;
-  state.scene = SCENES[sceneIndex];
-  state.mode = modeById(modeId);
-  state.selectedModeId = modeId;
-  state.screen = 'playing';
-  state.overlay = null;
-  state.found = new Set();
-  state.foundAt = new Map();
-  state.hintsLeft = state.mode.hints;
-  state.hintsUsed = 0;
-  state.hintCooldownLeft = 0;
-  state.hintDiffId = null;
-  state.timeBudget = state.mode.timeFor(state.scene);
-  state.timeLeft = state.timeBudget;
-  state.elapsed = 0;
-  state.score = 0;
-  state.streak = 0;
-  state.bestStreak = 0;
-  state.mistakes = 0;
-  state.wrongMarks = [];
-  state.particles = [];
-  state.cursor = { x: 300, y: 300, visible: false };
-  state.lastTickSecond = -1;
-  setMessage(`${state.scene.tagline} Click a difference in either picture.`);
-}
-
-function differenceFlags() {
-  return new Set(state.scene.differences.map((diff) => diff.id));
-}
-
-function burstParticles(panelX, panelY, color) {
-  for (let i = 0; i < 22; i++) {
-    const angle = (i / 22) * Math.PI * 2 + Math.random() * 0.3;
-    const speed = 60 + Math.random() * 150;
-    state.particles.push({
-      x: panelX, y: panelY,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 40,
-      born: state.now,
-      life: 0.65 + Math.random() * 0.4,
-      color,
-      size: 3 + Math.random() * 4,
-    });
+function finishWin() {
+  st.screen = 'win';
+  if (isFinite(st.timeLeft)) st.score += Math.round(st.timeLeft) * 10;
+  const cost = st.misses + st.hintsUsed * 2;
+  st.earnedStars = cost <= 1 ? 3 : cost <= 5 ? 2 : 1;
+  const id = scene().id;
+  if ((st.stars[id] || 0) < st.earnedStars) {
+    st.stars[id] = st.earnedStars;
+    try { localStorage.setItem('second-look-stars', JSON.stringify(st.stars)); } catch { /* private mode */ }
   }
+  sndWin();
+  announce(`Scene complete. ${st.earnedStars} stars. Score ${st.score}.`);
 }
-
-function markDifference(diff) {
-  state.found.add(diff.id);
-  state.foundAt.set(diff.id, state.now);
-  state.streak += 1;
-  state.bestStreak = Math.max(state.bestStreak, state.streak);
-  const points = 100 + (state.streak - 1) * 25;
-  state.score += points;
-  if (state.hintDiffId === diff.id) state.hintDiffId = null;
-  let bonusNote = '';
-  if (state.mode.bonusPerFind > 0 && state.found.size < state.scene.differences.length) {
-    state.timeLeft = Math.min(60, state.timeLeft + state.mode.bonusPerFind);
-    bonusNote = `  +${state.mode.bonusPerFind}s`;
+function finishLose() {
+  st.screen = 'over'; st.timeLeft = 0;
+  sndLose();
+  announce(`Time up. ${st.found.size} of ${scene().diffs.length} found.`);
+}
+export function markSpot(localX, localY) {
+  if (st.screen !== 'play') return 'ignored';
+  const diffs = scene().diffs;
+  const hit = diffs.find((d) => Math.hypot(d.x - localX, d.y - localY) <= d.r);
+  if (hit && st.found.has(hit.id)) { st.message = 'Already found that one.'; st.messageKind = ''; return 'already'; }
+  if (hit) {
+    st.found.add(hit.id); st.foundAt[hit.id] = st.t;
+    st.streak += 1; st.bestStreak = Math.max(st.bestStreak, st.streak);
+    const gained = 100 + (st.streak - 1) * 25;
+    st.score += gained;
+    if (MODES[st.mode].findBonus) st.timeLeft += MODES[st.mode].findBonus;
+    st.message = `Found: ${hit.label}. +${gained}`;
+    st.messageKind = 'good';
+    if (st.hintTarget && st.hintTarget.id === hit.id) st.hintTarget = null;
+    spawnSparks(st.sparks, PANEL_LEFT.x + hit.x, PANEL_LEFT.y + hit.y);
+    spawnSparks(st.sparks, PANEL_RIGHT.x + hit.x, PANEL_RIGHT.y + hit.y);
+    sndFind(st.streak - 1);
+    announce(`${st.found.size} of ${diffs.length} found, ${diffs.length - st.found.size} remain.`);
+    if (st.found.size === diffs.length) finishWin();
+    return 'found';
   }
-  setMessage(`Found: ${diff.label}.  +${points}${bonusNote}`, '#3fd8c2');
-  sound.playFound(state.streak - 1);
-  burstParticles(PANELS.left.x + diff.x, PANELS.left.y + diff.y, '#3fd8c2');
-  burstParticles(PANELS.right.x + diff.x, PANELS.right.y + diff.y, '#ffd977');
-  if (state.found.size === state.scene.differences.length) completeScene();
+  st.misses += 1; st.streak = 0;
+  st.score = Math.max(0, st.score - 50);
+  if (isFinite(st.timeLeft)) st.timeLeft -= MODES[st.mode].missPenalty;
+  st.wrongMark = { x: localX, y: localY, age: 0 };
+  st.shake = 0.28;
+  st.message = MODES[st.mode].missPenalty
+    ? `Not there. −${MODES[st.mode].missPenalty}s and the streak is gone.`
+    : 'Not there. Look again, slower.';
+  st.messageKind = 'bad';
+  sndMiss();
+  if (isFinite(st.timeLeft) && st.timeLeft <= 0) finishLose();
+  return 'miss';
 }
-
-function completeScene() {
-  const timeBonus = state.mode.id === 'zen' ? 0 : Math.round(state.timeLeft) * 2;
-  state.score += timeBonus;
-  let stars = 3;
-  if (state.mistakes >= 3 || state.hintsUsed >= 2) stars = 2;
-  if (state.mistakes >= 7 || state.hintsUsed >= 4) stars = 1;
-  state.earnedStars = stars;
-  const previous = state.starsByScene[state.scene.id] || 0;
-  if (stars > previous) {
-    state.starsByScene[state.scene.id] = stars;
-    try {
-      localStorage.setItem('twin-harbors-stars', JSON.stringify(state.starsByScene));
-    } catch { /* private mode: stars simply do not persist */ }
-  }
-  state.overlay = 'complete';
-  state.overlayAt = state.now;
-  sound.playLevelComplete();
+export function useHint() {
+  if (st.screen !== 'play' || st.hintCooldown > 0) return false;
+  const left = scene().diffs.filter((d) => !st.found.has(d.id));
+  if (!left.length) return false;
+  st.hintTarget = left[Math.floor(Math.random() * left.length)];
+  st.hintAge = 0; st.hintCooldown = 12; st.hintsUsed += 1;
+  st.score = Math.max(0, st.score - 75);
+  st.message = 'A hint, for 75 points. Watch the gold ring.';
+  st.messageKind = '';
+  sndHint();
+  return true;
 }
-
-function gameOver() {
-  state.overlay = 'gameover';
-  state.overlayAt = state.now;
-  state.timeLeft = 0;
-  setMessage('Out of time. The circled ones were still hiding.', '#ff9d76');
-  sound.playGameOver();
-}
-
-// A tap inside a panel, in panel coordinates. Returns true when it found
-// something, so keyboard marking and tests share the same path.
-function tapPanel(panelX, panelY) {
-  if (state.screen !== 'playing' || state.overlay) return false;
-  const candidates = state.scene.differences
-    .filter((diff) => !state.found.has(diff.id))
-    .map((diff) => ({ diff, dist: Math.hypot(diff.x - panelX, diff.y - panelY) }))
-    .filter(({ diff, dist }) => dist <= Math.max(diff.r, 34))
-    .sort((a, b) => a.dist - b.dist);
-  if (candidates.length > 0) {
-    markDifference(candidates[0].diff);
-    return true;
-  }
-  // Already-found spots are forgiving: no penalty for tapping a ring.
-  const already = state.scene.differences.some(
-    (diff) => state.found.has(diff.id) && Math.hypot(diff.x - panelX, diff.y - panelY) <= diff.r,
-  );
-  if (already) {
-    setMessage('That one is already circled. Keep looking.', '#a9b4cc');
-    return false;
-  }
-  state.mistakes += 1;
-  state.streak = 0;
-  state.shakeUntil = state.now + 0.32;
-  state.wrongMarks.push({ x: panelX, y: panelY, born: state.now });
-  let penaltyNote = '';
-  if (state.mode.wrongPenaltySeconds > 0) {
-    state.timeLeft -= state.mode.wrongPenaltySeconds;
-    penaltyNote = `  -${state.mode.wrongPenaltySeconds}s`;
-  }
-  state.score = Math.max(0, state.score - 25);
-  setMessage(`Not a difference.${penaltyNote}`, '#ff9d76');
-  sound.playWrong();
-  if (state.mode.id !== 'zen' && state.timeLeft <= 0) gameOver();
-  return false;
-}
-
-function useHint() {
-  if (state.screen !== 'playing' || state.overlay) return;
-  if (state.hintsLeft <= 0 || state.hintCooldownLeft > 0) return;
-  const remaining = state.scene.differences.filter((diff) => !state.found.has(diff.id));
-  if (remaining.length === 0) return;
-  const pick = remaining[Math.floor(Math.random() * remaining.length)];
-  state.hintDiffId = pick.id;
-  state.hintAt = state.now;
-  state.hintsLeft -= 1;
-  state.hintsUsed += 1;
-  state.hintCooldownLeft = 6;
-  state.score = Math.max(0, state.score - 50);
-  setMessage('Hint: watch the pulsing ring.  -50', '#ffd977');
-  sound.playHint();
-}
-
-function panelAt(point) {
-  for (const side of ['left', 'right']) {
-    const panel = PANELS[side];
-    if (point.x >= panel.x && point.x < panel.x + panel.size
-      && point.y >= panel.y && point.y < panel.y + panel.size) {
-      return { side, x: point.x - panel.x, y: point.y - panel.y };
-    }
+function panelAt(p) {
+  for (const [name, origin] of [['left', PANEL_LEFT], ['right', PANEL_RIGHT]]) {
+    const lx = p.x - origin.x; const ly = p.y - origin.y;
+    if (lx >= 0 && lx < PANEL_W && ly >= 0 && ly < PANEL_H) return { name, origin, lx, ly };
   }
   return null;
 }
-
-function activateButton(id) {
-  sound.ensureContext();
-  if (id.startsWith('mode:')) {
-    state.selectedModeId = id.slice(5);
-    sound.playClick();
-    return;
-  }
-  if (id.startsWith('scene:')) {
-    sound.playClick();
-    startScene(Number(id.slice(6)), state.selectedModeId);
-    return;
-  }
-  switch (id) {
-    case 'hint': useHint(); break;
-    case 'restart': sound.playClick(); startScene(state.sceneIndex, state.mode.id); break;
-    case 'mute':
-      state.muted = sound.toggleMute();
-      setMessage(state.muted ? 'Sound off.' : 'Sound on.', '#a9b4cc');
-      break;
-    case 'menu': sound.playClick(); state.screen = 'menu'; state.overlay = null; break;
-    case 'next': sound.playClick(); startScene(state.sceneIndex + 1, state.mode.id); break;
-    case 'replay': sound.playClick(); startScene(state.sceneIndex, state.mode.id); break;
-    default: break;
-  }
+function pressButton(id) {
+  sndClick();
+  if (id.startsWith('mode:')) { st.mode = id.slice(5); return; }
+  if (id.startsWith('scene:')) { startScene(Number(id.slice(6))); return; }
+  if (id === 'hint') useHint();
+  else if (id === 'pause' && st.screen === 'play') st.screen = 'pause';
+  else if (id === 'resume') st.screen = 'play';
+  else if (id === 'menu') st.screen = 'menu';
+  else if (id === 'replay') startScene(st.sceneIdx);
+  else if (id === 'next') startScene(st.sceneIdx + 1);
 }
-
-function currentButtons() {
-  if (state.screen === 'menu') return [...menuModeCards(), ...menuSceneCards()];
-  if (state.overlay) return overlayButtons(state);
-  return footerButtons(state);
-}
-
-attachInput(canvas, VIEW.width, VIEW.height, {
-  onPointerMove(point) {
-    state.pointer = point;
-    const hit = currentButtons().find((button) => pointInRect(point, button));
-    state.hoverId = hit ? hit.id : null;
-    canvas.style.cursor = hit ? 'pointer' : panelAt(point) && state.screen === 'playing' && !state.overlay ? 'crosshair' : 'default';
-  },
-  onPointerDown(point) {
-    sound.ensureContext();
-    const hit = currentButtons().find((button) => pointInRect(point, button));
-    if (hit) {
-      if (!hit.disabled) activateButton(hit.id);
-      return;
-    }
-    if (state.screen === 'playing' && !state.overlay) {
-      const panel = panelAt(point);
-      if (panel) {
-        state.cursor = { x: panel.x, y: panel.y, visible: false };
-        tapPanel(panel.x, panel.y);
-      }
-    }
-  },
-  onPointerLeave() {
-    state.pointer = null;
-    state.hoverId = null;
+attachInput(canvas, {
+  onMove(p) { st.mouse = p; },
+  onLeave() { st.mouse = null; },
+  onDown(p) {
+    if (st.screen === 'menu') { const b = hitButton(menuButtons(st), p); if (b) pressButton(b.id); return; }
+    if (st.screen !== 'play') { const b = hitButton(overlayButtons(st), p); if (b) pressButton(b.id); return; }
+    const b = hitButton(headerButtons(), p);
+    if (b) { pressButton(b.id); return; }
+    const panel = panelAt(p);
+    if (panel) { st.ring = { x: panel.lx, y: panel.ly }; markSpot(panel.lx, panel.ly); }
   },
   onKey(key, shift) {
-    const step = shift ? 52 : 18;
-    switch (key) {
-      case 'ArrowLeft': state.cursor.x = Math.max(12, state.cursor.x - step); break;
-      case 'ArrowRight': state.cursor.x = Math.min(PANEL - 12, state.cursor.x + step); break;
-      case 'ArrowUp': state.cursor.y = Math.max(12, state.cursor.y - step); break;
-      case 'ArrowDown': state.cursor.y = Math.min(PANEL - 12, state.cursor.y + step); break;
-      case 'Enter':
-      case ' ':
-        if (state.screen === 'playing' && !state.overlay) {
-          sound.ensureContext();
-          tapPanel(state.cursor.x, state.cursor.y);
-        }
-        return true;
-      case 'h': case 'H': useHint(); return true;
-      case 'm': case 'M': activateButton('mute'); return true;
-      case 'r': case 'R':
-        if (state.screen === 'playing') activateButton('restart');
-        return true;
-      case 'Escape':
-        if (state.screen === 'playing') activateButton('menu');
-        return true;
-      default: return false;
+    const step = shift ? 48 : 18;
+    if (key.startsWith('Arrow')) {
+      st.ringVisible = true;
+      if (key === 'ArrowLeft') st.ring.x -= step;
+      if (key === 'ArrowRight') st.ring.x += step;
+      if (key === 'ArrowUp') st.ring.y -= step;
+      if (key === 'ArrowDown') st.ring.y += step;
+      st.ring.x = Math.max(8, Math.min(PANEL_W - 8, st.ring.x));
+      st.ring.y = Math.max(8, Math.min(PANEL_H - 8, st.ring.y));
+      return true;
     }
-    state.cursor.visible = true;
-    return true;
+    if (key === 'Enter' || key === ' ') {
+      if (st.screen === 'play') { st.ringVisible = true; markSpot(st.ring.x, st.ring.y); }
+      else if (st.screen === 'menu') startScene(st.sceneIdx);
+      return true;
+    }
+    const k = key.toLowerCase();
+    if (k === 'h') { useHint(); return true; }
+    if (k === 'r' && st.screen !== 'menu') { startScene(st.sceneIdx); return true; }
+    if (k === 'p') {
+      if (st.screen === 'play') st.screen = 'pause';
+      else if (st.screen === 'pause') st.screen = 'play';
+      return true;
+    }
+    if (k === 'l') { st.loupeOn = !st.loupeOn; st.message = st.loupeOn ? 'Loupe on.' : 'Loupe off.'; return true; }
+    if (k === 'm') { setMuted(!isMuted()); st.message = isMuted() ? 'Muted.' : 'Sound on.'; return true; }
+    if (key === 'Escape') { st.screen = st.screen === 'play' ? 'pause' : 'menu'; return true; }
+    return false;
   },
 });
 
-// --- Drawing the play field ----------------------------------------------
-
-function drawPanelFrame(panel) {
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.5)';
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 6;
-  fillRounded(ctx, panel.x - 5, panel.y - 5, panel.size + 10, panel.size + 10, 18, '#0d1326');
-  ctx.restore();
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 2;
-  roundedRect(ctx, panel.x - 5, panel.y - 5, panel.size + 10, panel.size + 10, 18);
-  ctx.stroke();
-}
-
-function drawPanelTag(panel, label) {
-  // Corner tag so the pair reads as Original / Twin at a glance.
-  const w = label === 'ORIGINAL' ? 104 : 62;
-  fillRounded(ctx, panel.x + 12, panel.y + 12, w, 30, 15, 'rgba(13,19,38,0.72)');
-  ctx.fillStyle = '#f4f1e6';
-  ctx.font = '800 15px "Trebuchet MS", "Segoe UI", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, panel.x + 12 + w / 2, panel.y + 28);
-}
-
-function drawFoundMarker(panel, diff) {
-  const x = panel.x + diff.x;
-  const y = panel.y + diff.y;
-  const age = state.now - (state.foundAt.get(diff.id) ?? -10);
-  const pop = age < 0.45 ? 1 + Math.sin((age / 0.45) * Math.PI) * 0.35 : 1;
-  const r = Math.max(30, diff.r * 0.82) * pop;
-  ctx.save();
-  ctx.shadowColor = 'rgba(63,216,194,0.8)';
-  ctx.shadowBlur = 14;
-  ring(ctx, x, y, r, 6, '#3fd8c2');
-  ctx.restore();
-  ring(ctx, x, y, r + 4.5, 2.2, 'rgba(255,255,255,0.9)');
-  // Check badge at the ring's shoulder.
-  const bx = x + r * 0.72;
-  const by = y - r * 0.72;
-  circle(ctx, bx, by, 14, '#3fd8c2');
-  ring(ctx, bx, by, 14, 2.5, '#ffffff');
-  ctx.strokeStyle = '#0f2e2a';
-  ctx.lineWidth = 4;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(bx - 6, by);
-  ctx.lineTo(bx - 1.5, by + 5);
-  ctx.lineTo(bx + 7, by - 5.5);
-  ctx.stroke();
-}
-
-function drawHintPulse(panel, diff) {
-  const age = state.now - state.hintAt;
-  if (age > 3.2) return;
-  const x = panel.x + diff.x;
-  const y = panel.y + diff.y;
-  for (let i = 0; i < 2; i++) {
-    const phase = ((age * 0.9 + i * 0.5) % 1);
-    const r = 16 + phase * 52;
+function drawPanels(dt) {
+  const shakeX = st.shake > 0 ? Math.sin(st.t * 70) * 5 * (st.shake / 0.28) : 0;
+  for (const [origin, img] of [[PANEL_LEFT, PANELS[st.sceneIdx].left], [PANEL_RIGHT, PANELS[st.sceneIdx].right]]) {
     ctx.save();
-    ctx.globalAlpha = (1 - phase) * 0.95;
-    ctx.setLineDash([10, 8]);
-    ctx.lineDashOffset = -state.now * 40;
-    ring(ctx, x, y, r, 5, '#ffd977');
+    ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+    rr(ctx, origin.x + shakeX, origin.y, PANEL_W, PANEL_H, 12, '#000');
     ctx.restore();
-  }
-  circle(ctx, x, y, 6, '#ffd977');
-  ring(ctx, x, y, 6, 2, '#ffffff');
-}
-
-function drawWrongMarks(panel) {
-  for (const mark of state.wrongMarks) {
-    const age = state.now - mark.born;
-    if (age > 0.8) continue;
-    const x = panel.x + mark.x;
-    const y = panel.y + mark.y;
     ctx.save();
-    ctx.globalAlpha = 1 - age / 0.8;
-    const s = 17 + age * 14;
-    strokeLine(ctx, x - s, y - s, x + s, y + s, 7, '#ff5c4d');
-    strokeLine(ctx, x + s, y - s, x - s, y + s, 7, '#ff5c4d');
-    ring(ctx, x, y, s + 9, 3.5, '#ff5c4d');
+    ctx.beginPath(); ctx.roundRect(origin.x + shakeX, origin.y, PANEL_W, PANEL_H, 12); ctx.clip();
+    ctx.drawImage(img, origin.x + shakeX, origin.y);
     ctx.restore();
+    rrStroke(ctx, origin.x + shakeX, origin.y, PANEL_W, PANEL_H, 12, 'rgba(232,220,194,.45)', 2);
   }
-}
-
-function drawKeyboardCursor(panel) {
-  if (!state.cursor.visible) return;
-  const x = panel.x + state.cursor.x;
-  const y = panel.y + state.cursor.y;
-  ring(ctx, x, y, 26, 3.5, '#ffd977');
-  ring(ctx, x, y, 30, 1.8, 'rgba(255,255,255,0.8)');
-  strokeLine(ctx, x - 38, y, x - 30, y, 3.5, '#ffd977');
-  strokeLine(ctx, x + 30, y, x + 38, y, 3.5, '#ffd977');
-  strokeLine(ctx, x, y - 38, x, y - 30, 3.5, '#ffd977');
-  strokeLine(ctx, x, y + 30, x, y + 38, 3.5, '#ffd977');
-  circle(ctx, x, y, 3.5, '#ffd977');
-}
-
-// A magnifying loupe follows the mouse inside a panel, showing that spot
-// at roughly double size. It samples the offscreen panel painting, so it
-// can never reveal anything the picture itself does not show.
-function drawLoupe() {
-  if (!state.pointer || state.overlay || state.screen !== 'playing') return;
-  const hit = panelAt(state.pointer);
-  if (!hit) return;
-  const source = hit.side === 'left' ? leftPanelCanvas : rightPanelCanvas;
-  const panel = PANELS[hit.side];
-  const radius = 86;
-  const zoom = 2;
-  const cx = state.pointer.x;
-  const cy = state.pointer.y;
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.55)';
-  ctx.shadowBlur = 20;
-  circle(ctx, cx, cy, radius, '#0d1326');
-  ctx.restore();
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.clip();
-  const srcSize = (radius * 2) / zoom;
-  ctx.drawImage(source,
-    hit.x - srcSize / 2, hit.y - srcSize / 2, srcSize, srcSize,
-    cx - radius, cy - radius, radius * 2, radius * 2);
-  // Found rings stay visible through the glass.
-  for (const diff of state.scene.differences) {
-    if (!state.found.has(diff.id)) continue;
-    const lx = cx + (diff.x - hit.x) * zoom;
-    const ly = cy + (diff.y - hit.y) * zoom;
-    ring(ctx, lx, ly, Math.max(30, diff.r * 0.82) * zoom, 6, '#3fd8c2');
-  }
-  ctx.restore();
-  ring(ctx, cx, cy, radius, 6, '#e8a33d');
-  ring(ctx, cx, cy, radius + 4, 2, 'rgba(255,255,255,0.85)');
-  ellipse(ctx, cx - radius * 0.36, cy - radius * 0.44, 30, 15, 'rgba(255,255,255,0.2)', -0.6);
-  void panel;
-}
-
-function drawParticles() {
-  for (const particle of state.particles) {
-    const age = state.now - particle.born;
-    if (age > particle.life) continue;
-    const x = particle.x + particle.vx * age;
-    const y = particle.y + particle.vy * age + 190 * age * age;
-    ctx.save();
-    ctx.globalAlpha = 1 - age / particle.life;
-    circle(ctx, x, y, particle.size * (1 - age / particle.life * 0.5), particle.color);
-    ctx.restore();
-  }
-  state.particles = state.particles.filter((p) => state.now - p.born <= p.life);
-}
-
-function drawPlayField(animTime) {
-  state.scene.paint(leftCtx, new Set(), animTime);
-  state.scene.paint(rightCtx, differenceFlags(), animTime);
-
-  const shaking = state.now < state.shakeUntil;
-  const shakeX = shaking ? Math.sin(state.now * 90) * 5 : 0;
-
-  for (const [side, label, source] of [
-    ['left', 'ORIGINAL', leftPanelCanvas],
-    ['right', 'TWIN', rightPanelCanvas],
-  ]) {
-    const panel = PANELS[side];
-    ctx.save();
-    ctx.translate(shakeX, 0);
-    drawPanelFrame(panel);
-    ctx.save();
-    roundedRect(ctx, panel.x, panel.y, panel.size, panel.size, 14);
-    ctx.clip();
-    ctx.drawImage(source, panel.x, panel.y);
-    ctx.restore();
-    drawPanelTag(panel, label);
-    for (const diff of state.scene.differences) {
-      if (state.found.has(diff.id)) drawFoundMarker(panel, diff);
-      else if (state.overlay === 'gameover') {
-        // Reveal what was missed, in amber, once time has run out.
-        ring(ctx, panel.x + diff.x, panel.y + diff.y, Math.max(30, diff.r * 0.82), 5, '#ffb84d');
-        ring(ctx, panel.x + diff.x, panel.y + diff.y, Math.max(30, diff.r * 0.82) + 5, 2, 'rgba(255,255,255,0.85)');
-      }
+  // markers on both twins
+  for (const origin of [PANEL_LEFT, PANEL_RIGHT]) {
+    for (const d of scene().diffs) {
+      const x = origin.x + shakeX + d.x; const y = origin.y + d.y;
+      if (st.found.has(d.id)) drawFoundMarker(ctx, x, y, st.t - (st.foundAt[d.id] ?? 0));
+      else if (st.screen === 'over') drawMissedMarker(ctx, x, y, st.t);
     }
-    if (state.hintDiffId) {
-      const diff = state.scene.differences.find((d) => d.id === state.hintDiffId);
-      if (diff && !state.found.has(diff.id)) drawHintPulse(panel, diff);
+    if (st.hintTarget && st.screen === 'play') {
+      drawHintPulse(ctx, origin.x + shakeX + st.hintTarget.x, origin.y + st.hintTarget.y, Math.min(1, st.hintAge / 2.6));
     }
-    drawWrongMarks(panel);
-    drawKeyboardCursor(panel);
-    ctx.restore();
-  }
-  drawParticles();
-  drawLoupe();
-}
-
-// --- Screenshot presets ----------------------------------------------------
-// ?shot=cover|market|blitz|menu pins a representative mid-game state with
-// a frozen animation clock, so the store screenshots are real renders of
-// the game exactly as a player sees it.
-
-function applyShotPreset(name) {
-  state.frozenTime = 3.1;
-  state.now = 12;
-  if (name === 'menu') {
-    state.screen = 'menu';
-    state.selectedModeId = 'classic';
-    state.starsByScene = { 'lantern-harbor': 3, 'ember-lane-market': 2, 'rooftop-garden': 3 };
-    return;
-  }
-  if (name === 'market') {
-    startScene(1, 'classic');
-    presetFound([0, 2, 3]);
-    state.score = 340;
-    state.streak = 2;
-    state.timeLeft = 168;
-    state.elapsed = 57;
-    state.hintsLeft = 3;
-    setMessage('Found: The oranges became apples.  +125', '#3fd8c2');
-    return;
-  }
-  if (name === 'blitz') {
-    startScene(4, 'blitz');
-    presetFound([1, 2, 4, 5, 7]);
-    state.score = 720;
-    state.streak = 3;
-    state.timeLeft = 9;
-    state.timeBudget = 40;
-    state.elapsed = 51;
-    state.hintsLeft = 1;
-    state.hintsUsed = 1;
-    const target = state.scene.differences[0];
-    state.hintDiffId = target.id;
-    state.hintAt = state.now - 0.18;
-    state.hintCooldownLeft = 5.4;
-    setMessage('Hint: watch the pulsing ring.  -50', '#ffd977');
-    return;
-  }
-  // cover: the harbor, four found, five still hiding.
-  startScene(0, 'classic');
-  presetFound([0, 2, 4, 7]);
-  state.score = 520;
-  state.streak = 2;
-  state.timeLeft = 147;
-  state.elapsed = 108;
-  state.hintsLeft = 3;
-  setMessage('Found: The dock cat slipped away.  +125', '#3fd8c2');
-}
-
-function presetFound(indexes) {
-  for (const index of indexes) {
-    const diff = state.scene.differences[index];
-    state.found.add(diff.id);
-    state.foundAt.set(diff.id, state.now - 5);
-  }
-}
-
-// --- Frame loop -------------------------------------------------------------
-
-let lastTimestamp = performance.now();
-function frame(timestamp) {
-  const dt = Math.min(0.05, (timestamp - lastTimestamp) / 1000);
-  lastTimestamp = timestamp;
-  if (state.frozenTime === null) {
-    state.now += dt;
-    if (state.screen === 'playing' && !state.overlay) {
-      state.elapsed += dt;
-      if (state.hintCooldownLeft > 0) state.hintCooldownLeft = Math.max(0, state.hintCooldownLeft - dt);
-      if (state.hintDiffId && state.now - state.hintAt > 3.2) state.hintDiffId = null;
-      if (state.mode.id !== 'zen') {
-        state.timeLeft -= dt;
-        const whole = Math.ceil(state.timeLeft);
-        if (state.timeLeft <= 10.5 && whole !== state.lastTickSecond && whole > 0) {
-          state.lastTickSecond = whole;
-          sound.playTick();
-        }
-        if (state.timeLeft <= 0) gameOver();
-      }
+    if (st.wrongMark && st.wrongMark.age < 0.75) {
+      drawWrongX(ctx, origin.x + shakeX + st.wrongMark.x, origin.y + st.wrongMark.y, st.wrongMark.age);
+    }
+    if (st.ringVisible && st.screen === 'play') {
+      drawKeyboardRing(ctx, origin.x + shakeX + st.ring.x, origin.y + st.ring.y, st.t);
     }
   }
-  const animTime = state.frozenTime ?? state.now;
+  stepSparks(ctx, st.sparks, dt);
+  // hover loupe last, over the panel under the cursor
+  if (st.screen === 'play' && st.loupeOn && st.mouse) {
+    const panel = panelAt(st.mouse);
+    if (panel) {
+      const img = panel.name === 'left' ? PANELS[st.sceneIdx].left : PANELS[st.sceneIdx].right;
+      drawLoupe(ctx, img, panel.origin.x, panel.origin.y, panel.lx, panel.ly);
+    }
+  }
+  if (st.mode === 'blitz' && st.screen === 'play' && st.timeLeft <= 10) {
+    const a = 0.1 + Math.sin(st.t * 6) * 0.05;
+    const g = ctx.createRadialGradient(640, 360, 380, 640, 360, 760);
+    g.addColorStop(0, 'rgba(200,40,30,0)'); g.addColorStop(1, `rgba(200,40,30,${a})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+}
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(window.innerWidth * dpr);
+  canvas.height = Math.round(window.innerHeight * dpr);
+}
+window.addEventListener('resize', resize);
+resize();
 
-  paintBackdrop(ctx);
-  if (state.screen === 'menu') {
-    drawMenu(ctx, state, state.hoverId, paintThumbnail);
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!st.frozen) st.t += dt;
+  if (st.screen === 'play' && !st.frozen) {
+    st.elapsed += dt;
+    if (isFinite(st.timeLeft)) {
+      st.timeLeft -= dt;
+      const sec = Math.ceil(st.timeLeft);
+      if (sec <= 5 && sec >= 1 && sec !== st.lastTickSecond) { st.lastTickSecond = sec; sndTick(); }
+      if (st.timeLeft <= 0) finishLose();
+    }
+    if (st.hintCooldown > 0) st.hintCooldown = Math.max(0, st.hintCooldown - dt);
+    if (st.hintTarget) { st.hintAge += dt; if (st.hintAge > 2.6) st.hintTarget = null; }
+    if (st.wrongMark) st.wrongMark.age += dt;
+    if (st.shake > 0) st.shake = Math.max(0, st.shake - dt);
+  }
+  const scale = Math.min(canvas.width / VIEW_W, canvas.height / VIEW_H);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#14100d'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scale, 0, 0, scale, (canvas.width - VIEW_W * scale) / 2, (canvas.height - VIEW_H * scale) / 2);
+  const bg = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+  bg.addColorStop(0, '#241b13'); bg.addColorStop(1, '#171208');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  if (st.screen === 'menu') {
+    drawMenu(ctx, st, PANELS.map((p) => p.left));
   } else {
-    drawHud(ctx, state);
-    drawPlayField(animTime);
-    drawFooter(ctx, state, state.hoverId);
-    if (state.overlay) drawOverlay(ctx, state, state.hoverId);
+    drawPanels(st.frozen ? 0 : dt);
+    drawHeader(ctx, st);
+    drawFooter(ctx, st);
+    drawOverlay(ctx, st);
   }
   requestAnimationFrame(frame);
 }
-
-const shotName = new URLSearchParams(location.search).get('shot');
-if (shotName) applyShotPreset(shotName);
-
-// A small handle for automated checks: read the state, tap a panel point.
-window.__twinHarbors = { state, startScene, tapPanel, useHint, SCENES };
-
 requestAnimationFrame(frame);
+
+// Staged states for the maker's screenshots (?shot=cover|menu|win|loupe):
+// real renders of this code, frozen mid-game so the frame is readable.
+const shot = new URLSearchParams(location.search).get('shot');
+if (shot) {
+  st.frozen = true; st.t = 12;
+  if (shot === 'cover') {
+    startScene(0, 'classic');
+    for (const d of scene().diffs.slice(0, 4)) { st.found.add(d.id); st.foundAt[d.id] = 0; }
+    st.score = 1450; st.streak = 4; st.bestStreak = 4; st.timeLeft = 132; st.elapsed = 48;
+    st.message = `Found: ${scene().diffs[3].label}. Five quiet lies remain.`;
+  } else if (shot === 'win') {
+    startScene(1, 'classic');
+    for (const d of scene().diffs) { st.found.add(d.id); st.foundAt[d.id] = 0; }
+    st.score = 2380; st.elapsed = 96; st.misses = 1; st.hintsUsed = 0; st.bestStreak = 9; st.timeLeft = 74;
+    st.earnedStars = 3; st.screen = 'win';
+  } else if (shot === 'loupe') {
+    startScene(2, 'blitz');
+    for (const d of scene().diffs.slice(0, 3)) { st.found.add(d.id); st.foundAt[d.id] = 0; }
+    st.score = 980; st.streak = 3; st.timeLeft = 9; st.elapsed = 52;
+    st.mouse = { x: PANEL_RIGHT.x + 470, y: PANEL_RIGHT.y + 226 };
+    st.message = 'Blitz: 9 seconds left. Every find buys 4 more.';
+  }
+}
+window.__secondLook = { st, startScene, markSpot, useHint, SCENES, MODES };
