@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ccircle cx=%2732%27 cy=%2750%27 r=%2724%27 fill=%27none%27 stroke=%27%233fd8c2%27 stroke-width=%2710%27/%3E%3Ccircle cx=%2772%27 cy=%2750%27 r=%2724%27 fill=%27none%27 stroke=%27%23ffd977%27 stroke-width=%2710%27/%3E%3C/svg%3E">
+<title>Twin Harbors — Spot the Difference</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: #10162a;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  }
+  canvas {
+    display: block;
+    width: min(100vw, calc(100vh * 1.6));
+    height: auto;
+    aspect-ratio: 1280 / 800;
+    outline: none;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  canvas:focus-visible {
+    outline: 3px solid #ffd977;
+    outline-offset: -3px;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="800" tabindex="0"
+  aria-label="Twin Harbors, a spot the difference game. Two pictures side by side; click every difference you find."></canvas>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
