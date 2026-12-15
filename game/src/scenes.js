@@ -1,17 +1,21 @@
-// Scene and mode registry: order is the difficulty ramp, subtlety rises.
-import { clockshop } from './scene-clockshop.js';
-import { greenhouse } from './scene-greenhouse.js';
-import { tramstop } from './scene-tramstop.js';
-import { bakery } from './scene-bakery.js';
-import { observatory } from './scene-observatory.js';
-import { library } from './scene-library.js';
+import { paintMarket, marketDiffs } from "./scene-market.js";
+import { paintHarbor, harborDiffs } from "./scene-harbor.js";
+import { paintCamp, campDiffs } from "./scene-camp.js";
+import { paintReef, reefDiffs } from "./scene-reef.js";
+import { paintStation, stationDiffs } from "./scene-station.js";
 
-export const SCENES = [clockshop, greenhouse, tramstop, bakery, observatory, library];
-export const TOTAL_DIFFS = SCENES.reduce((n, s) => n + s.diffs.length, 0);
+// Five places Miso the cat has rearranged. Difficulty climbs by count
+// and by how quietly each difference hides in the pattern around it.
+export const SCENES = [
+  { id: "market", name: "Night Market", sub: "Miso knocked the bowls over", paint: paintMarket, diffs: marketDiffs, time: 150, accent: "#ff8fa3" },
+  { id: "harbor", name: "Harbor at Dawn", sub: "Miso slept on the sail", paint: paintHarbor, diffs: harborDiffs, time: 150, accent: "#ffd166" },
+  { id: "camp", name: "Mountain Camp", sub: "Miso ate a marshmallow", paint: paintCamp, diffs: campDiffs, time: 135, accent: "#7bf1d3" },
+  { id: "reef", name: "Coral Reef", sub: "Miso chased the clownfish", paint: paintReef, diffs: reefDiffs, time: 135, accent: "#37c8d9" },
+  { id: "station", name: "Orbital Greenhouse", sub: "Miso floated through the tomatoes", paint: paintStation, diffs: stationDiffs, time: 120, accent: "#c77dff" },
+];
 
-export const MODES = {
-  classic: { id: 'classic', name: 'Classic', blurb: 'A calm clock per scene. Misses cost 5 seconds.', startTime: (i) => 190 - i * 12, missPenalty: 5, findBonus: 0 },
-  blitz: { id: 'blitz', name: 'Blitz', blurb: '45 seconds. Every find buys 4 more. Misses cost 3.', startTime: () => 45, missPenalty: 3, findBonus: 4 },
-  zen: { id: 'zen', name: 'Zen', blurb: 'No clock. Just the two pictures.', startTime: () => Infinity, missPenalty: 0, findBonus: 0 },
-};
-export const MODE_ORDER = ['classic', 'blitz', 'zen'];
+export const MODES = [
+  { id: "story", name: "STORY", blurb: "Five places, stars to earn" },
+  { id: "blitz", name: "BLITZ", blurb: "60s. Finds buy 4s more" },
+  { id: "zen", name: "ZEN", blurb: "No clock, just pictures" },
+];

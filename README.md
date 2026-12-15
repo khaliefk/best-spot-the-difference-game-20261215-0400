@@ -1,4 +1,4 @@
-# The Second Look
+# Double Trouble
 
 [![make.fun](https://make.fun/badge/best-spot-the-difference-game-20261215-0400.svg)](https://make.fun/bounty/best-spot-the-difference-game-20261215-0400)
 [![rank](https://make.fun/badge/best-spot-the-difference-game-20261215-0400/khaliefk/best-spot-the-difference-game-20261215-0400/rank.svg)](https://make.fun/bounty/best-spot-the-difference-game-20261215-0400)
@@ -6,49 +6,50 @@
 
 Competition: https://make.fun/bounty/best-spot-the-difference-game-20261215-0400
 
-Two pictures. Fifty-four quiet lies. Nothing is wrong at first glance.
+Two pictures. One of them is lying. Miso the cat did it.
 
-The Second Look is a spot-the-difference game across six places painted
-procedurally on canvas: a clockmaker's window, a greenhouse in the rain, the
-last tram, a baker's shelf at dawn, an observatory desk and a reading room.
-Each scene hides 9 differences, and they are small by design: a minute hand
-seven minutes fast, a gear with one tooth fewer, VII turned into VIII, an egg
-missing from the crate, a scarf stripe, a constellation that gained a star.
-Big colour swaps would give the game away, so the lies live in counts, digits,
-stripes, patterns and shadows. You have to actually look, then look again.
+Miso has been through five places and rearranged each one: a night
+market, a harbor at dawn, a mountain camp, a coral reef and an orbital
+greenhouse. Seven to nine things per place are quietly wrong. A lantern
+changed colour, a bowl left the stack, the owl blinked, the clownfish
+lost a stripe, the planet lost its ring. The lies hide inside patterns,
+counts and stripes, so the pictures reward a slow second look.
 
-Found differences get a slim teal ring with a small check badge on both
-pictures, narrow enough that the object inside stays visible. Streaks raise
-the points per find and climb a chime ladder. Wrong taps shake the frame,
-flash a small red cross and cost time. A hint sends a shrinking gold ring to
-one hiding place for 75 points, then cools down for 12 seconds. Hovering
-raises a magnifying loupe at double size over either picture.
+Found differences get a slim lime ring with a check badge on both
+pictures, narrow enough that the object inside stays visible. Finds in
+quick succession build a chain multiplier and climb a chime ladder.
+Wrong taps shake the frame, flash a red cross and cost five seconds.
+
+The twist is Blink. Hold the Blink button (or the B key) and the right
+picture flickers over the left one, five times a second. Anything that
+moved jumps. Blink charge is limited and refills a little with every
+find, so it is a tool for the last stubborn differences, not a way to
+skip the hunt. A hint sends a shrinking gold ring to one hiding place
+for 75 points, then cools down for 12 seconds.
 
 ## Modes
 
-- **Classic**: a calm clock per scene, shorter as scenes deepen. Misses cost
-  5 seconds.
-- **Blitz**: 45 seconds, every find buys 4 more, the frame reddens under 10.
-  When time runs out, the ones you missed are circled in amber.
-- **Zen**: no clock. Just the two pictures.
-
-Finish a scene to earn up to three stars, based on misses and hints. Stars
-are kept in localStorage between visits.
+- **Story**: five places in order, a calm clock that shortens as the
+  scenes deepen, up to three stars per place kept between visits.
+- **Blitz**: 60 seconds, every find buys 4 more. When time runs out,
+  the ones you missed are circled in amber.
+- **Zen**: no clock. Just you and the pictures.
 
 ## Controls
 
-- **Mouse**: click a difference in either picture. Hover for the loupe.
-- **Arrow keys**: move the ring, mirrored on both pictures.
+- **Mouse**: click a difference in either picture.
+- **Arrow keys**: move the dashed ring, mirrored on both pictures.
 - **Enter / Space**: mark the spot under the ring.
-- **H**: hint. **R**: restart. **P**: pause. **L**: loupe. **M**: mute.
-  **Esc**: menu.
+- **Hold B**: Blink. **H**: hint. **P**: pause. **R**: restart.
+  **M**: mute. **Esc**: menu.
 
 ## Running it
 
-Static files under `game/`, no build step, no network requests. Serve the
-folder with any static HTTP server and open `game/index.html`, or open the
-file directly in a desktop browser. All art is drawn in code and all sound is
-synthesized with WebAudio, so there are no assets to load.
+Static files under `game/`, no build step, no network requests. Serve
+the folder with any static HTTP server and open `game/index.html` in a
+desktop browser. All art is painted in code
+on canvas and all sound is synthesized with WebAudio, so there are no
+assets to load.
 
 `main.ts` hands the entry in: it copies `game/` and `screenshots/` to
 `/output` (or `$MAKEFUN_OUTPUT_DIR`) and writes `dossier.json` with the
@@ -56,12 +57,11 @@ vendored make.fun library in `vendor/makefun-game.ts`.
 
 ## Layout
 
-- `game/src/scene-*.js`: one painter per place, each with its difference list
-  (position, radius, label) beside the art that hides them.
-- `game/src/paint-kit.js`: shared brushes, clocks to book spines.
-- `game/src/effects.js`: slim found rings, hint pulse, loupe, sparks.
-- `game/src/hud.js`: counter, timer, menu cards, overlays, button geometry.
-- `game/src/main.js`: game state, frame loop, scoring, hint economy.
-- `game/src/input.js`, `game/src/audio.js`, `game/src/rng.js`,
-  `game/src/scenes.js`: input mapping, synthesized sound, seeded randomness,
-  and the scene/mode registry.
+- `game/src/scene-*.js`: one painter per place, each with its difference
+  list (position, radius, label) beside the art that hides them.
+- `game/src/paint-kit.js`: shared brushes, lanterns to cats.
+- `game/src/hud.js`: counter, chain meter, menu cards, overlays.
+- `game/src/effects.js`: slim found rings, hint pulse, sparks, confetti.
+- `game/src/main.js`: game state, frame loop, Blink, scoring, input.
+- `game/src/scenes.js`, `game/src/audio.js`: the scene and mode
+  registry, and the synthesized chimes.

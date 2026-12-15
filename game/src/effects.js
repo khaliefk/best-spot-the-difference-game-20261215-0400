@@ -1,108 +1,118 @@
-// Markers and feedback. Found rings are deliberately slim (r=17, 3px stroke)
-// so the object inside stays visible; the check badge sits on the rim.
-export const MARKER_R = 17;
+// Markers, sparks, confetti. The found ring stays slim on purpose:
+// the object inside it has to stay visible, it is the prize.
+import { circ, seg } from "./paint-kit.js";
 
-export function drawFoundMarker(c, x, y, age = 1) {
-  const pop = age < 0.28 ? 1 + Math.sin((age / 0.28) * Math.PI) * 0.45 : 1;
-  const r = MARKER_R * pop;
-  c.save();
-  c.beginPath(); c.arc(x, y, r + 2.5, 0, 7);
-  c.strokeStyle = 'rgba(10,30,28,.55)'; c.lineWidth = 5; c.stroke();
-  c.beginPath(); c.arc(x, y, r, 0, 7);
-  c.strokeStyle = '#2ee6c8'; c.lineWidth = 3; c.stroke();
-  c.beginPath(); c.arc(x, y, r - 3.4, 0, 7);
-  c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = 1.2; c.stroke();
-  // tiny check badge on the rim, clear of the object
-  const bx = x + r * 0.78; const by = y - r * 0.78;
-  c.beginPath(); c.arc(bx, by, 7.5, 0, 7);
-  c.fillStyle = '#0e7a68'; c.fill();
-  c.strokeStyle = '#eafffa'; c.lineWidth = 1.6; c.stroke();
-  c.beginPath(); c.moveTo(bx - 3.4, by + 0.4); c.lineTo(bx - 1, by + 2.8); c.lineTo(bx + 3.6, by - 2.8);
-  c.strokeStyle = '#ffffff'; c.lineWidth = 2; c.lineCap = 'round'; c.lineJoin = 'round'; c.stroke();
-  c.restore();
-}
-export function drawMissedMarker(c, x, y, t) {
-  c.save();
-  c.setLineDash([5, 4]); c.lineDashOffset = -t * 14;
-  c.beginPath(); c.arc(x, y, MARKER_R, 0, 7);
-  c.strokeStyle = '#ffb84d'; c.lineWidth = 3; c.stroke();
-  c.setLineDash([]);
-  c.beginPath(); c.arc(x, y, MARKER_R + 3, 0, 7);
-  c.strokeStyle = 'rgba(60,32,0,.5)'; c.lineWidth = 1.4; c.stroke();
-  c.restore();
-}
-export function drawHintPulse(c, x, y, t01) {
-  // A shrinking ring that lands on the hiding place, then breathes.
-  const r = t01 < 0.55 ? 86 - (t01 / 0.55) * 58 : 28 + Math.sin(t01 * 22) * 4;
-  c.save();
-  c.globalAlpha = t01 > 0.85 ? (1 - t01) / 0.15 : 1;
-  c.beginPath(); c.arc(x, y, r, 0, 7);
-  c.strokeStyle = '#ffd94d'; c.lineWidth = 3.4; c.stroke();
-  c.beginPath(); c.arc(x, y, r + 5, 0, 7);
-  c.strokeStyle = 'rgba(255,217,77,.4)'; c.lineWidth = 2; c.stroke();
-  c.restore();
-}
-export function drawWrongX(c, x, y, age) {
-  const s = 10 + Math.max(0, 0.18 - age) * 30;
-  c.save(); c.globalAlpha = Math.max(0, 1 - age / 0.75);
-  c.strokeStyle = '#ff5a4d'; c.lineWidth = 4; c.lineCap = 'round';
+export function foundRing(c, x, y, r, age) {
+  const pop = age < 0.35 ? 1 + Math.sin((age / 0.35) * Math.PI) * 0.22 : 1;
+  const rad = r * pop;
   c.beginPath();
-  c.moveTo(x - s, y - s); c.lineTo(x + s, y + s);
-  c.moveTo(x + s, y - s); c.lineTo(x - s, y + s);
-  c.stroke(); c.restore();
-}
-export function drawKeyboardRing(c, x, y, t) {
-  const r = 20 + Math.sin(t * 4) * 2;
-  c.save(); c.strokeStyle = '#ffffff'; c.lineWidth = 2.4; c.lineCap = 'round';
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2 + Math.PI / 4;
-    c.beginPath(); c.arc(x, y, r, a - 0.42, a + 0.42); c.stroke();
-  }
-  c.beginPath(); c.arc(x, y, 2.4, 0, 7); c.fillStyle = '#ffffff'; c.fill();
-  c.restore();
-}
-// Hover loupe: a 2.1x circular magnifier over the panel under the cursor.
-export function drawLoupe(c, panelCanvas, panelX, panelY, localX, localY) {
-  const R = 82; const zoom = 2.1;
-  const cx = panelX + localX; const cy = panelY + localY;
-  c.save();
-  c.beginPath(); c.arc(cx, cy, R + 7, 0, 7);
-  c.fillStyle = 'rgba(12,10,8,.55)'; c.fill();
-  c.beginPath(); c.arc(cx, cy, R, 0, 7); c.clip();
-  const src = (R * 2) / zoom;
-  c.drawImage(panelCanvas, localX - src / 2, localY - src / 2, src, src, cx - R, cy - R, R * 2, R * 2);
-  c.restore();
-  c.save();
-  c.beginPath(); c.arc(cx, cy, R, 0, 7);
-  c.strokeStyle = '#e8dcc2'; c.lineWidth = 4; c.stroke();
-  c.beginPath(); c.arc(cx, cy, R + 4, 0, 7);
-  c.strokeStyle = '#5a4630'; c.lineWidth = 3; c.stroke();
-  // handle
-  c.beginPath(); c.moveTo(cx + R * 0.72, cy + R * 0.72); c.lineTo(cx + R * 1.18, cy + R * 1.18);
-  c.strokeStyle = '#5a4630'; c.lineWidth = 13; c.lineCap = 'round'; c.stroke();
-  // centre crosshair, kept tiny
-  c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = 1.6;
-  c.beginPath();
-  c.moveTo(cx - 9, cy); c.lineTo(cx - 3, cy); c.moveTo(cx + 3, cy); c.lineTo(cx + 9, cy);
-  c.moveTo(cx, cy - 9); c.lineTo(cx, cy - 3); c.moveTo(cx, cy + 3); c.lineTo(cx, cy + 9);
+  c.arc(x, y, rad, 0, Math.PI * 2);
+  c.strokeStyle = "rgba(16,42,67,0.55)";
+  c.lineWidth = 5;
   c.stroke();
-  c.restore();
+  c.beginPath();
+  c.arc(x, y, rad, 0, Math.PI * 2);
+  c.strokeStyle = "#8dff57";
+  c.lineWidth = 3;
+  c.stroke();
+  // check badge on the rim
+  const bx = x + rad * 0.72;
+  const by = y - rad * 0.72;
+  circ(c, bx, by, 10, "#8dff57");
+  c.beginPath(); c.arc(bx, by, 10, 0, Math.PI * 2);
+  c.strokeStyle = "#102a43"; c.lineWidth = 2; c.stroke();
+  seg(c, bx - 4.5, by + 0.5, bx - 1.2, by + 4, "#102a43", 2.8);
+  seg(c, bx - 1.2, by + 4, bx + 5, by - 4, "#102a43", 2.8);
 }
-// Spark burst on a find.
-export function spawnSparks(list, x, y) {
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2 + Math.random() * 0.3;
-    const sp = 46 + Math.random() * 90;
-    list.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 26, age: 0, life: 0.55 + Math.random() * 0.3 });
+
+export function missedRing(c, x, y, r, t) {
+  const pulse = 1 + Math.sin(t * 5) * 0.06;
+  c.beginPath();
+  c.arc(x, y, r * pulse, 0, Math.PI * 2);
+  c.strokeStyle = "#ffb703";
+  c.lineWidth = 3.5;
+  c.setLineDash([9, 7]);
+  c.stroke();
+  c.setLineDash([]);
+}
+
+export function hintRing(c, x, y, t) {
+  const phase = (t % 1.6) / 1.6;
+  const rad = 92 - phase * 52;
+  c.beginPath();
+  c.arc(x, y, rad, 0, Math.PI * 2);
+  c.strokeStyle = `rgba(255,209,102,${0.35 + phase * 0.6})`;
+  c.lineWidth = 4;
+  c.stroke();
+  c.beginPath();
+  c.arc(x, y, rad + 14, 0, Math.PI * 2);
+  c.strokeStyle = "rgba(255,209,102,0.35)";
+  c.lineWidth = 2.5;
+  c.stroke();
+}
+
+export function wrongCross(c, x, y, age) {
+  const a = Math.max(0, 1 - age / 0.7);
+  const s = 13;
+  seg(c, x - s, y - s, x + s, y + s, `rgba(230,57,70,${a})`, 6);
+  seg(c, x + s, y - s, x - s, y + s, `rgba(230,57,70,${a})`, 6);
+  c.beginPath();
+  c.arc(x, y, 20 + age * 26, 0, Math.PI * 2);
+  c.strokeStyle = `rgba(230,57,70,${a * 0.7})`;
+  c.lineWidth = 3;
+  c.stroke();
+}
+
+export function makeSparks(x, y, color = "#8dff57") {
+  const parts = [];
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2 + Math.random() * 0.3;
+    const v = 60 + Math.random() * 130;
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0, ttl: 0.55 + Math.random() * 0.3, color });
   }
+  return parts;
 }
-export function stepSparks(c, list, dt) {
-  for (let i = list.length - 1; i >= 0; i--) {
-    const p = list[i]; p.age += dt;
-    if (p.age > p.life) { list.splice(i, 1); continue; }
-    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 190 * dt;
-    c.save(); c.globalAlpha = 1 - p.age / p.life;
-    c.beginPath(); c.arc(p.x, p.y, 2.6, 0, 7);
-    c.fillStyle = '#7df2dc'; c.fill(); c.restore();
+
+export function stepSparks(c, parts, dt) {
+  for (const p of parts) {
+    p.life += dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 260 * dt;
+    const a = Math.max(0, 1 - p.life / p.ttl);
+    circ(c, p.x, p.y, 3.4 * a + 0.6, p.color);
+  }
+  return parts.filter((p) => p.life < p.ttl);
+}
+
+const CONFETTI_COLORS = ["#ff8fa3", "#ffd166", "#7bf1d3", "#8dff57", "#c77dff", "#37c8d9"];
+export function makeConfetti(w) {
+  const parts = [];
+  for (let i = 0; i < 150; i++) {
+    parts.push({
+      x: Math.random() * w,
+      y: -30 - Math.random() * 320,
+      vx: -40 + Math.random() * 80,
+      vy: 130 + Math.random() * 170,
+      rot: Math.random() * Math.PI,
+      vr: -4 + Math.random() * 8,
+      color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+    });
+  }
+  return parts;
+}
+
+export function stepConfetti(c, parts, dt, h) {
+  for (const p of parts) {
+    p.x += p.vx * dt + Math.sin(p.rot * 3) * 34 * dt;
+    p.y += p.vy * dt;
+    p.rot += p.vr * dt;
+    c.save();
+    c.translate(p.x, p.y);
+    c.rotate(p.rot);
+    c.fillStyle = p.color;
+    c.fillRect(-6, -3.4, 12, 6.8);
+    c.restore();
+    if (p.y > h + 30) { p.y = -30; p.x = Math.random() * 1280; }
   }
 }
