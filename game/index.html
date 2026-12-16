@@ -3,13 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Double Trouble — Spot the Difference</title>
+<title>Spot It! Sunshine - spot the difference</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main id="stage">
-  <canvas id="game" width="1280" height="800" aria-label="Double Trouble spot the difference game"></canvas>
+  <canvas id="game" width="1280" height="800" aria-label="Spot It Sunshine game canvas"></canvas>
+  <p id="fallback">Click a difference in either picture. Arrow keys move the ring, Enter marks it, hold S for Sunbeam, H is a hint.</p>
 </main>
-<script type="module" src="src/main.js"></script>
+<script src="src/brushes.js"></script>
+<script src="src/paint-picnic.js"></script>
+<script src="src/paint-beach.js"></script>
+<script src="src/paint-snow.js"></script>
+<script src="src/paint-farm.js"></script>
+<script src="src/scenes.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/effects.js"></script>
+<script src="src/hud.js"></script>
+<script src="src/main.js"></script>
 </body>
 </html>

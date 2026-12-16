@@ -1,42 +1,33 @@
-// Double Trouble hand-in: copy the game and its screenshots to the
-// output directory, then let the vendored make.fun library describe
-// them in dossier.json. Runs twice in the grader, so the copy order
-// is sorted and nothing here reads the clock or the network.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+// Hands Spot It! Sunshine in: copies game/ and screenshots/ beside this
+// file to /output (or $MAKEFUN_OUTPUT_DIR outside the grader) and writes
+// dossier.json with the vendored make.fun library.
+import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildDossier } from "./vendor/makefun-game.ts";
+import { buildDossier, type DossierCaps } from "./vendor/makefun-game.ts";
 
-const repoRoot = dirname(fileURLToPath(import.meta.url));
-const outputRoot = process.env.MAKEFUN_OUTPUT_DIR || "/output";
+const here = fileURLToPath(new URL(".", import.meta.url));
+const out = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 
-function copyTree(fromDir: string, toDir: string): number {
-  mkdirSync(toDir, { recursive: true });
-  let copied = 0;
-  for (const name of readdirSync(fromDir).sort()) {
-    const from = join(fromDir, name);
-    const to = join(toDir, name);
-    if (statSync(from).isDirectory()) copied += copyTree(from, to);
-    else {
-      copyFileSync(from, to);
-      copied += 1;
-    }
-  }
-  return copied;
+mkdirSync(out, { recursive: true });
+cpSync(join(here, "game"), join(out, "game"), { recursive: true });
+mkdirSync(join(out, "screenshots"), { recursive: true });
+if (existsSync(join(here, "screenshots"))) {
+  cpSync(join(here, "screenshots"), join(out, "screenshots"), { recursive: true });
 }
 
-for (const part of ["game", "screenshots"]) {
-  const source = join(repoRoot, part);
-  if (!existsSync(source)) throw new Error(`missing ${part}/ beside main.ts`);
-  const count = copyTree(source, join(outputRoot, part));
-  console.log(`${part}: ${count} files`);
-}
-
-const dossier = buildDossier(outputRoot, {
+const caps: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
   game_max_bytes: 50331648,
-});
-writeFileSync(join(outputRoot, "dossier.json"), dossier);
-console.log(`dossier.json: ${dossier.length} bytes`);
+  game_path_max_bytes: 1000,
+};
+try {
+  writeFileSync(join(out, "dossier.json"), buildDossier(out, caps));
+  console.log("dossier.json written to " + out);
+} catch (err) {
+  console.error("main.ts: no dossier.json written: " +
+    (err instanceof Error ? err.message : String(err)));
+  process.exitCode = 1;
+}
